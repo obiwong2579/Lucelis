@@ -688,6 +688,24 @@ export const paneTree = (ui: El, a: Agg | null, v: View, pv: PaneView, st: Setti
         'How full the context must be (CTX on the bar) before Compact appears.'))
     }
 
+    // ---- Task Progress (1.3.0): off by default, desktop app only
+    const tp = st.task ?? { on: false, agents: true, names: true }
+    const setTask = (p: Partial<NonNullable<Settings['task']>>) => act.setSettings(x => ({ ...x, task: { ...(x.task ?? { on: false, agents: true, names: true }), ...p } }))
+    out.push(group('h-tp', 'TASK PROGRESS', 'Claude\'s current task above the bar, in the desktop app'))
+    out.push(setting('tp1', 'Task Progress', onOff('tp-on', tp.on, v => setTask({ on: v })),
+      tp.on
+        ? 'On: when Claude keeps a task list, a track above the bar shows how far it has come, with a pill naming the current step. Press the pill to see what Claude is doing in it, or the count beside it for every step with its time. It starts with the next list Claude writes.'
+        : 'Off: nothing is shown or recorded.'))
+    if (tp.on) {
+      out.push(setting('tp2', 'Agent bars', onOff('tp-ag', tp.agents, v => setTask({ agents: v })),
+        tp.agents ? 'A row for each agent while it runs: its name, model, current tool and time.' : 'Off: agents are not shown.'))
+      out.push(setting('tp3', 'Step details', ([[true, 'Names'], [false, 'Kind only']] as const).map(([v, label]) => choice(`tp-nm-${v ? 'on' : 'off'}`, label, tp.names === v, () => setTask({ names: v }))),
+        tp.names ? 'Names the files and commands, such as "Edited bar.tsx".' : 'Says only the kind of action, such as "Edited a file".'))
+      out.push(setting('tp4', 'Progress as', ([['steps', 'Steps (4/5)'], ['percent', 'Percent (80%)']] as const).map(([v, label]) => choice(`tp-ct-${v}`, label, (tp.count ?? 'steps') === v, () => setTask({ count: v }))),
+        (tp.count ?? 'steps') === 'steps' ? 'Steps done out of all steps, beside the track.' : 'The share of steps done, beside the track.'))
+    }
+    out.push(note1('tp-n', 'Lucelis only watches: it reads the app\'s task list and the tools Claude and its agents use, and changes nothing. What it shows stays in Claude Code\'s memory for this session (where other plugins can read it, as they can see tool calls themselves) and is never saved to disk. Desktop app only for now.'))
+
     // ---- 3. Low-quota warning: one choice per quota
     const w = st.warn
     out.push(group('h-wn', 'LOW-QUOTA WARNING', 'When a quota is low, its figure and the logo turn red. You can also be told about it'))

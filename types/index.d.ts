@@ -54,7 +54,26 @@ export type Settings = {
    * press. `show`: always, never, or once the context is at least `at`% full.
    */
   comp?: { show: 'always' | 'never' | 'threshold'; at: number }
+  /**
+   * Task Progress (1.3.0), desktop app only, off by default: Claude's current task above the
+   * bar. `agents`: a row per running agent; `names`: step details name files and commands
+   * (false: only the kind of action); `count`: progress as steps done (4/5) or a percentage (80%).
+   */
+  task?: { on: boolean; agents: boolean; names: boolean; count?: 'steps' | 'percent' }
 }
+
+/** Task Progress: what kind of action a tool call was. */
+export type ActKind = 'read' | 'edit' | 'run' | 'agent' | 'other'
+/** One action Claude took during a step: when, its kind, the tool and a short description. */
+export type Act = { at: number; kind: ActKind; tool: string; label: string }
+/** One step of the app's task list, with its times and the actions taken in it (`more`: older actions not kept). */
+export type Step = { title: string; status: 'pending' | 'active' | 'done'; startedAt: number | null; endedAt: number | null; acts: Act[]; more: number }
+/** The task list as Lucelis rebuilt it. `waiting`: the turn ended with a question for the person; `pausedAt`: Claude stopped working (the clock stops). */
+export type Task = { steps: Step[]; startedAt: number; endedAt: number | null; waiting: boolean; pausedAt: number | null }
+/** One agent's row. */
+export type AgentRun = { id: string; title: string; model: string; tool: string; state: 'running' | 'done' | 'failed' | 'stopped'; startedAt: number; endedAt: number | null; lastAt?: number }
+/** Task Progress for this session only (never stored). `open`: the step whose actions are shown; `list`: the step list is open; `follow`: the actions shown follow the current step (opened from the pill). */
+export type Progress = { task: Task | null; agents: AgentRun[]; open: number | null; list?: boolean; follow?: boolean }
 
 /** What the Activity pane is showing. */
 export type PaneView = {
@@ -102,6 +121,8 @@ declare module 'claude-code' {
       view: Shaped<PaneView>
       update: UpdateState
       news: News | null
+      /** Task Progress: the task, its agents and the open step, for this session only. */
+      progress: Progress
     }
   }
 }

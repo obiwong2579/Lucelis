@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Ctx, Live, News, PaneView, Settings, TurnFacts, UpdateState, Window } from '../types'
+import type { Ctx, Live, News, PaneView, Progress, Settings, TurnFacts, UpdateState, Window } from '../types'
 import { barLayout, compactRow, runCompact, snapshot } from './bar'
 import type { CacheWatch } from './cachewatch'
 import { contextMeasured, requestSent, sessionReturned, turnEnded } from './cachewatch'
@@ -11,6 +11,8 @@ import { localDay, makeResolver } from './agg'
 import { MUTED } from './fmt'
 import { view } from './model'
 import { TAB_LABEL, paneTree } from './pane'
+import { EMPTY_PROGRESS, PLAN_TOOL, WRAP_TOOL, addAct, agentEnd, agentStart, agentTool, applyPlan, foldAgents, isTicking, pause, promptSent, settle, wrapUp } from './progress'
+import { progressRows } from './progressbar'
 import { NOTES_URL, UPDATE_COMMANDS, compareVersions, installedVersion, latestNotes, latestVersion, whatsNew } from './update'
 import { claim, claimIo, due, leftOf, levelFor, message, resetMs, windowId } from './warn'
 
@@ -43,6 +45,7 @@ const DEFAULTS: Settings = {
   warn: { h5: 30, d7: 30, toast: false, notify: false, back: false },
   exportDir: '',
   comp: { show: 'threshold', at: 60 },
+  task: { on: false, agents: true, names: true, count: 'steps' },
 }
 const VIEW: PaneView = { period: null, heat: null, modelBy: 'tokens', project: null, tab: 'overview', help: false }
 
@@ -60,6 +63,8 @@ const note = atom({ plugin: 'lucelis', key: 'note' } as const, '')
 const paneView = atom({ plugin: 'lucelis', key: 'view' } as const, VIEW, { shape: 'view-2' })
 const upd = atom({ plugin: 'lucelis', key: 'update' } as const, { phase: 'idle', installed: '' } as UpdateState)
 const news = atom({ plugin: 'lucelis', key: 'news' } as const, null as News | null)
+/** Task Progress: this session only, never stored. */
+const progress = atom({ plugin: 'lucelis', key: 'progress' } as const, EMPTY_PROGRESS as Progress)
 
 /** The usage windows as plain values the state can hold (the engine's list is read-only). */
 const plainWindows = (list: readonly Window[]): Window[] => {
@@ -74,7 +79,7 @@ const ctxOf = (c: { tokens?: number; window: number; percent?: number }): Ctx | 
 async function loadSettings($: EngineInterface): Promise<Settings> {
   const s = (await $.store.get('settings')) as Partial<Settings> | undefined
   return s && typeof s === 'object'
-    ? { ...DEFAULTS, ...s, show: { ...DEFAULTS.show, ...(s.show ?? {}) }, warn: { ...DEFAULTS.warn, ...(s.warn ?? {}) }, comp: { ...DEFAULTS.comp!, ...(s.comp ?? {}) }, aliases: Array.isArray(s.aliases) ? s.aliases : [] }
+    ? { ...DEFAULTS, ...s, show: { ...DEFAULTS.show, ...(s.show ?? {}) }, warn: { ...DEFAULTS.warn, ...(s.warn ?? {}) }, comp: { ...DEFAULTS.comp!, ...(s.comp ?? {}) }, task: { ...DEFAULTS.task!, ...(s.task ?? {}) }, aliases: Array.isArray(s.aliases) ? s.aliases : [] }
     : DEFAULTS
 }
 
@@ -377,10 +382,43 @@ async function syncSoon($: EngineInterface): Promise<void> {
   $.clock.after(wait, () => { trailing = false; void sync($) })
 }
 
+/** Task Progress is on (Settings), so Lucelis watches the task list, tools and agents. */
+/** Desktop app only for now: in any other session nothing is recorded, drawn or timed. */
+const taskOn = async ($: EngineInterface): Promise<boolean> => (sessionSurface ?? lastSurface) === 'desktop' && !!((await read($, settings)) as Settings).task?.on
+/** How often a running step or agent clock is redrawn (only while one is running). */
+const PROGRESS_TICK_MS = 5_000
+/** The surface this session runs on, from session.start (after a hot reload, the band's last draw stands in). */
+let sessionSurface: string | null = null
+let progressTimer: { cancel: () => void } | null = null
+/**
+ * Records a change to Task Progress, then starts the clock redraw if a clock now runs. Not a
+ * poll: at most one timer, existing only while a step or agent clock runs; each tick cancels its
+ * own timer once nothing runs, the feature is off, or another timer has taken its place.
+ */
+async function track($: EngineInterface, fn: (p: Progress) => Progress): Promise<void> {
+  await update($, progress, fn)
+  if (progressTimer || !isTicking(await read($, progress))) return
+  // Checked again: another call may have started one while this one waited.
+  if (progressTimer) return
+  const t: { cancel: () => void } = $.clock.every(PROGRESS_TICK_MS, () => { void (async () => {
+    const p = await read($, progress)
+    if (progressTimer !== t || !(await taskOn($)) || !isTicking(p)) {
+      t.cancel()
+      if (progressTimer === t) progressTimer = null
+      return
+    }
+    const folded = foldAgents(settle(p, await $.clock.now()), await $.clock.now())
+    if (folded !== p) await update($, progress, () => folded)
+    else $.ui.invalidate('ui.render')
+  })().catch(() => undefined) })
+  progressTimer = t
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     cwd = e.cwd ?? null
+    sessionSurface = (e as unknown as { surface?: string }).surface ?? null
     const st = await loadSettings($)
     await update($, settings, () => st)
     const u = await $.session.usage()
@@ -402,6 +440,57 @@ export const register: Register = on => {
     void checkNews($)
     // A redraw a minute keeps countdowns current; it reads no history.
     $.clock.every(TICK_MS, () => $.ui.invalidate('ui.render'))
+    return r
+  })
+
+  // ---- Task Progress (1.3.0): watch only. Every hook passes the event on first and returns the
+  // engine's own result untouched; Lucelis' recording comes after, guarded, so a failure in it
+  // never changes or holds up a call. Nothing is denied, added to a prompt or stored.
+  on('tool.call', async ($, e, next) => {
+    let at = 0
+    try { at = await $.clock.now() } catch { /* recorded with time 0 at worst */ }
+    // An agent's tool is shown as it starts (a long build keeps the row current); recording only.
+    try { if (e.agentId && (await taskOn($))) { const id = e.agentId; const tool = String(e.tool); await track($, p => agentTool(p, id, tool, at)) } } catch { /* the call goes on */ }
+    const r = await next(e)
+    try {
+      if (r.deny === undefined && (await taskOn($))) {
+        const input = e as unknown as Record<string, unknown>
+        const tool = String(e.tool)
+        const agentId = e.agentId
+        if (!agentId) await track($, p => (tool === PLAN_TOOL ? applyPlan(p, input, at)
+          : tool === WRAP_TOOL ? wrapUp(p, input, at)
+          : addAct(p, tool, input, at)))
+      }
+    } catch { /* the call already ran; only the line misses it */ }
+    return r
+  })
+
+  on('agent.spawn', async ($, e, next) => {
+    const r = await next(e)
+    try {
+      if ('agentId' in r && r.agentId && (await taskOn($))) {
+        const id = r.agentId
+        const now = await $.clock.now()
+        await track($, p => agentStart(p, id, e.description || String((e as unknown as Record<string, unknown>).subagentType ?? ''), r.model ?? '', now))
+      }
+    } catch { /* the agent runs; only its row is missing */ }
+    return r
+  })
+
+  on('agent.report', async ($, e, next) => {
+    const r = await next(e)
+    try {
+      if (await taskOn($)) {
+        const now = await $.clock.now()
+        await track($, p => agentEnd(p, e.agentId, e.status, now))
+      }
+    } catch { /* the report is delivered; only the row keeps running */ }
+    return r
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    const r = await next(e)
+    try { if (await taskOn($)) { const now = await $.clock.now(); await track($, p => promptSent(p, now)) } } catch { /* keep the line as it was */ }
     return r
   })
 
@@ -437,6 +526,7 @@ export const register: Register = on => {
         await update($, turn, () => null)
         // /clear starts a new transcript under a new session id: the session's figures start over.
         if (e.source === 'clear') {
+          await update($, progress, () => EMPTY_PROGRESS)
           const started = await $.clock.now()
           await update($, live, l => (l ? { ...l, sid: e.session_id, startedAt: started } : l))
         }
@@ -464,6 +554,8 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId) return r
+    // Task Progress: Claude stopped working, so the step clock stops (no timer while idle).
+    try { if (await taskOn($)) { const now = await $.clock.now(); await update($, progress, p => pause(p, now)) } } catch { /* the clock keeps running */ }
     try { const sid = await $.session.id(); await update($, live, l => (l && sid && l.sid !== sid ? { ...l, sid } : l)) } catch { /* keep */ }
     const usage = await $.session.usage()
     const model = e.usage?.model ?? (await $.session.model())
@@ -514,14 +606,21 @@ export const register: Register = on => {
       agg: aggNow(),
     })
     const { Box, Text } = ui
+    const columns = e.props.bodyColumns ?? e.viewport?.columns ?? 100
+    // Task Progress above the bar: desktop app only for now, and only when turned on.
+    const task = (st as Settings).task?.on && e.surface === 'desktop'
+      ? progressRows(ui, await read($, progress), st as Settings, columns, now, { onOpen: i => { void update($, progress, p => ({ ...p, open: i, follow: false })) }, onList: () => { void update($, progress, p => ({ ...p, list: !p.list })) }, onFollow: () => { void update($, progress, p => ({ ...p, follow: !p.follow, open: null })) } })
+      : []
     if (v.quotas.length === 0 && !v.cache && !v.session?.tokens) {
       return (
-        <Box paddingX={1}>
-          <Text color={MUTED}>Lucelis · waiting for the first reply</Text>
+        <Box flexDirection="column">
+          {task}
+          <Box key="wait" paddingX={1}>
+            <Text color={MUTED}>Lucelis · waiting for the first reply</Text>
+          </Box>
         </Box>
       )
     }
-    const columns = e.props.bodyColumns ?? e.viewport?.columns ?? 100
     if (bandColumns !== columns) {
       // Settings reports each item against this width: tell an open pane when it changes.
       const first = bandColumns === null
@@ -540,6 +639,7 @@ export const register: Register = on => {
     const a = aggNow()
     return (
       <Box flexDirection="column">
+        {task}
         {compactRow(ui, v, st, columns, isOpen, paneOpen, toggle, details, !!e.props.isWorking, layout, { armed: armedNow(await read($, compArmed), now), onPress: () => { void pressComp($) } })}
         {isOpen ? snapshot(ui, v, columns, a?.tz ?? 0, now, hasSecondRow, sessionTab, compare, dashboard, true) : null}
       </Box>

@@ -54,6 +54,12 @@ Six short lines: SESSION, ACTIVITY, CONTEXT, CACHE, NEXT MESSAGE and IF SWITCHED
 
 A **Compact** button sits next to **Details**. Press it once and it asks **Compact?**; press again within eight seconds to run Claude Code's `/compact`. If you do not, it goes back to **Compact**. It is dimmed while Claude is working, because a conversation cannot be compacted during a reply. Settings → Compact button chooses when it shows: **Always**, **Never**, or **From a level** of context use (40 to 90%; 60% by default).
 
+### Task Progress (desktop app, off by default)
+
+Turn it on in Settings → Task Progress. When Claude keeps a task list (the steps the desktop app shows under its messages), a slim track appears above the bar, separated from it by a hairline. It fills as the steps are done, and a pill at its front names the current kind of work in one word (Exploring, Building, Testing, Shipping…), gold while Claude works; it reads **? Waiting** (amber) when Claude waits for you and **✓ Done** (teal) when all is done. While Claude works, the dots in the filled part twinkle; they stand still otherwise. Press the pill to see what Claude did in that step, newest last. Press the count beside the track (4/5, or 80%: Settings → **Progress as**) to list every step with its time and a dot for each action, coloured by kind (read or search, edit, command, agent); press a step there for its actions. While agents run, each gets a row on top with its name, model, current tool and time; the rows fold away a few seconds after the last one ends. **Step details** in Settings chooses **Names** (files and commands, such as "Edited bar.tsx") or **Kind only** ("Edited a file").
+
+Lucelis only watches: it reads the task list and the tools Claude and its agents use as they pass, and changes, blocks or adds nothing. It starts with the next list Claude writes. What it records stays in Claude Code's memory for the current session only (other plugins in the session can read it, as they can see the tool calls themselves) and is never written to disk. The step clock stops while Claude is not working. Desktop app only for now.
+
 ### 3. Details › (the Activity Dashboard)
 
 ![Activity Dashboard, Overview tab](assets/screenshots/overview.svg)
@@ -183,13 +189,14 @@ They cover the input side only and exclude your new message and all output. Pric
 
 **Local-first • No telemetry • No model calls • Network only when you check for updates**
 
-Lucelis is local-first: it calls no model, has no telemetry, and makes no network request on its own. The **Compact** button only asks Claude Code to run its own `/compact`, after your second press; that compaction is Claude Code's, exactly as if you typed `/compact`. The one exception is the **Check for updates** button (About Lucelis, at the bottom of Overview): only when you press it, Lucelis downloads the public file `https://raw.githubusercontent.com/obiwong2579/Lucelis/main/.claude-plugin/plugin.json` to read the latest version number, and if that version is newer, the public `CHANGELOG.md` beside it to say what it brings. Nothing about you or your usage is sent.
+Lucelis is local-first: it calls no model, has no telemetry, and makes no network request on its own. The **Compact** button only asks Claude Code to run its own `/compact`, after your second press; that compaction is Claude Code's, exactly as if you typed `/compact`. **Task Progress**, when you turn it on, only reads the task list and tool calls inside Claude Code and keeps them in Claude Code's memory for the session; nothing of it is written to disk or sent anywhere. The one exception is the **Check for updates** button (About Lucelis, at the bottom of Overview): only when you press it, Lucelis downloads the public file `https://raw.githubusercontent.com/obiwong2579/Lucelis/main/.claude-plugin/plugin.json` to read the latest version number, and if that version is newer, the public `CHANGELOG.md` beside it to say what it brings. Nothing about you or your usage is sent.
 
 | It reads | Why |
 |---|---|
 | `~/.claude/projects/**/*.jsonl` (read-only) | Token counts, timestamps, model ids, working folders and session titles from your transcripts. Message text is never kept. |
 | Whether a `.git` folder exists above a working folder | To name projects. |
 | Quota, context and model of the live session | From Claude Code's plugin API. |
+| Only with Task Progress on: the app's task list; the name and target of each tool Claude and its agents use (file name, search pattern, first line of a command, web host); each agent's description and model | To draw the steps, their actions and the agent rows. Kept in Claude Code's memory for the session only. |
 
 | It writes | What |
 |---|---|
@@ -203,6 +210,7 @@ It never modifies a transcript. To remove what it stored, press **Clear Lucelis 
 ## Resource use
 
 - Idle: one redraw a minute to move the countdowns. It reads no files and starts no process.
+- Task Progress (when on, desktop app): a redraw every 5 seconds only while Claude is working on a step or an agent is running, to move its clocks; no timer otherwise.
 - History is read only at session start, after a reply (at most once a minute), when the pane opens (at most once a minute) and on the two commands. Each read starts one short-lived `powershell.exe` that reads only the bytes added since the last read (about half a second).
 - A full rebuild of roughly 640 MB of transcripts takes about 4.5 seconds and peaks near 190 MB in that short-lived process.
 

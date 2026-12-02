@@ -168,7 +168,7 @@ test('Clear Lucelis data: a file that could not be deleted is reported, not hidd
 
 // ---------------------------------------------------------------- /comp
 
-const BAND = { hasSurvey: false, isWorking: false, maxRows: 40, bodyColumns: 160, scroll: { offset: 0, bodyRows: 40 }, view: {} }
+const BAND = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 40, bodyColumns: 160, scroll: { offset: 0, bodyRows: 40 }, view: {} }
 const ctxView = (percent: number | null) => ({ ctx: percent === null ? null : { percent, tokens: percent * 10_000, window: 1_000_000, left: 0, isNearLimit: false } }) as any
 const withComp = (show: 'always' | 'never' | 'threshold', at = 60) => ({ comp: { show, at } }) as any
 
@@ -264,4 +264,123 @@ test('Compact in the terminal: the engine call alone, no command; any other fail
   try { await runCompact(async () => { throw new Error('a turn is running') }, async t => { sent.push(t) }) } catch (e) { thrown = String((e as Error).message) }
   expect(thrown).toBe('a turn is running')
   expect(sent).toEqual([])
+})
+
+// ---------------------------------------------------------------- Task Progress (1.3.0) hooks
+
+const TASK_ON = { settings: { task: { on: true, agents: true, names: true } } }
+const PLAN = 'mcp__ccd_turn__update_plan'
+const plan = (...s: [string, string][]) => ({ tool: PLAN, items: s.map(([content, status]) => ({ content, status })), scope: 'continuation' })
+const engineAnswers = (on: any, seen: string[]) => on('tool.call', (_: any, e: any) => { seen.push(String(e.tool)); return { result: `ran ${e.tool}` } })
+
+test('Task Progress: the app\'s task list and the tools used show above the bar; a step opens its actions', async ($, on) => {
+  const seen: string[] = []
+  engineAnswers(on, seen)
+  await boot($, on, { store: TASK_ON })
+  const r = await $.tool.call(plan(['Read the code', 'in_progress'], ['Change it', 'pending']) as any)
+  expect(JSON.stringify(r)).toContain(`ran ${PLAN}`)
+  await $.tool.call({ tool: 'Read', file_path: 'D:/W/bar.tsx' } as any)
+  expect(seen).toEqual([PLAN, 'Read'])
+  const band = await $.ui.mount({ plugin: 'lucelis', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  expect(await band.find({ key: 'tp-track' })).not.toBe(undefined)
+  expect(JSON.stringify(await band.find({ key: 'tp-track' }))).toContain('Read the code')
+  await band.press({ key: 'tp-list' })
+  await band.press({ key: 'tp-li-0' })
+  expect(JSON.stringify(await band.find({ key: 'tp-details' }))).toContain('Read bar.tsx')
+  await band.press({ key: 'dt-close' })
+  expect(await band.find({ key: 'tp-details' })).toBe(undefined)
+  await band.unmount()
+})
+
+test('Task Progress: Kind only hides file names', async ($, on) => {
+  engineAnswers(on, [])
+  await boot($, on, { store: { settings: { task: { on: true, agents: true, names: false } } } })
+  await $.tool.call(plan(['Read the code', 'in_progress']) as any)
+  await $.tool.call({ tool: 'Edit', file_path: 'D:/W/secret.ts', old_string: 'a', new_string: 'b' } as any)
+  const band = await $.ui.mount({ plugin: 'lucelis', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  await band.press({ key: 'tp-list' })
+  await band.press({ key: 'tp-li-0' })
+  const d = JSON.stringify(await band.find({ key: 'tp-details' }))
+  expect(d).toContain('Edited a file')
+  expect(d).not.toContain('secret.ts')
+  await band.unmount()
+})
+
+test('Task Progress is off by default, and desktop-only: nothing is drawn', async ($, on) => {
+  engineAnswers(on, [])
+  await boot($, on)
+  await $.tool.call(plan(['Read the code', 'in_progress']) as any)
+  const band = await $.ui.mount({ plugin: 'lucelis', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  expect(await band.find({ key: 'tp-track' })).toBe(undefined)
+  await band.unmount()
+})
+
+test('Task Progress is not drawn in the terminal', async ($, on) => {
+  engineAnswers(on, [])
+  await boot($, on, { store: TASK_ON })
+  await $.tool.call(plan(['Read the code', 'in_progress']) as any)
+  const band = await $.ui.mount({ plugin: 'lucelis', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await band.find({ key: 'tp-track' })).toBe(undefined)
+  await band.unmount()
+})
+
+test('Task Progress never changes a call: odd input passes through and the line hides', async ($, on) => {
+  const seen: string[] = []
+  engineAnswers(on, seen)
+  await boot($, on, { store: TASK_ON })
+  await $.tool.call(plan(['Read the code', 'in_progress']) as any)
+  const r = await $.tool.call({ tool: PLAN, items: 'not a list', advance: 'x' } as any)
+  expect(JSON.stringify(r)).toContain(`ran ${PLAN}`)
+  expect(seen.length).toBe(2)
+  const band = await $.ui.mount({ plugin: 'lucelis', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  expect(await band.find({ key: 'tp-track' })).toBe(undefined)
+  await band.unmount()
+})
+
+test('Task Progress: Steps opens the step list above the strip; a row opens its actions', async ($, on) => {
+  engineAnswers(on, [])
+  await boot($, on, { store: TASK_ON })
+  await $.tool.call(plan(['Read the code', 'in_progress'], ['Change it', 'pending']) as any)
+  await $.tool.call({ tool: 'Grep', pattern: 'compShown' } as any)
+  const band = await $.ui.mount({ plugin: 'lucelis', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  expect(await band.find({ key: 'tp-list' })).not.toBe(undefined)
+  expect(JSON.stringify(await band.find({ key: 'tp-track' }))).toContain('Read the code')
+  await band.press({ key: 'tp-list' })
+  expect(JSON.stringify(await band.find({ key: 'tp-li-1' }))).toContain('Change it')
+  await band.press({ key: 'tp-li-0' })
+  expect(JSON.stringify(await band.find({ key: 'tp-details' }))).toContain('compShown')
+  await band.unmount()
+})
+
+test('Task Progress: the pill opens the current step; the count can read as a percentage', async ($, on) => {
+  engineAnswers(on, [])
+  await boot($, on, { store: { settings: { task: { on: true, agents: true, names: true, count: 'percent' } } } })
+  await $.tool.call(plan(['Read the code', 'completed'], ['Run the tests', 'in_progress']) as any)
+  await $.tool.call({ tool: 'Bash', command: 'bash Tools/cli/t.sh test' } as any)
+  const band = await $.ui.mount({ plugin: 'lucelis', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  expect(JSON.stringify(await band.find({ key: 'tp-track' }))).toContain('Testing')
+  expect(JSON.stringify(await band.find({ key: 'tp-list' }))).toContain('50%')
+  await band.press({ key: 'tp-pill' })
+  expect(JSON.stringify(await band.find({ key: 'tp-details' }))).toContain('t.sh test')
+  await band.unmount()
+})
+
+test('Task Progress: details opened from the pill follow the current step as the task moves on', async ($, on) => {
+  engineAnswers(on, [])
+  await boot($, on, { store: TASK_ON })
+  await $.tool.call(plan(['Read the code', 'in_progress'], ['Run the tests', 'pending']) as any)
+  const band = await $.ui.mount({ plugin: 'lucelis', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  await band.press({ key: 'tp-pill' })
+  expect(JSON.stringify(await band.find({ key: 'tp-details' }))).toContain('Read the code')
+  await $.tool.call({ tool: PLAN, advance: true } as any)
+  const d = JSON.stringify(await band.find({ key: 'tp-details' }))
+  expect(d).toContain('Run the tests')
+  expect(d).not.toContain('Read the code')
+  await band.press({ key: 'tp-pill' })
+  expect(await band.find({ key: 'tp-details' })).toBe(undefined)
+  await band.press({ key: 'tp-list' })
+  await band.press({ key: 'tp-li-0' })
+  await $.tool.call({ tool: PLAN, advance: true } as any)
+  expect(JSON.stringify(await band.find({ key: 'tp-details' }))).toContain('Read the code')
+  await band.unmount()
 })
