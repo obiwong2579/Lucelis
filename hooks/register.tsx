@@ -2,11 +2,11 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Ctx, Live, News, PaneView, Settings, TurnFacts, UpdateState, Window } from '../types'
-import { barLayout, compactRow, snapshot } from './bar'
+import { barLayout, compactRow, runCompact, snapshot } from './bar'
 import type { CacheWatch } from './cachewatch'
 import { contextMeasured, requestSent, sessionReturned, turnEnded } from './cachewatch'
-import { exportName, toCsv } from './csv'
-import { aggNow, ensureLoaded, paths, refresh } from './data'
+import { freeExportPath, toCsv } from './csv'
+import { aggNow, clearData, ensureLoaded, paths, refresh } from './data'
 import { localDay, makeResolver } from './agg'
 import { MUTED } from './fmt'
 import { view } from './model'
@@ -42,6 +42,7 @@ const DEFAULTS: Settings = {
   aliases: [],
   warn: { h5: 30, d7: 30, toast: false, notify: false, back: false },
   exportDir: '',
+  comp: { show: 'threshold', at: 60 },
 }
 const VIEW: PaneView = { period: null, heat: null, modelBy: 'tokens', project: null, tab: 'overview', help: false }
 
@@ -53,6 +54,8 @@ const turn = atom({ plugin: 'lucelis', key: 'turn' } as const, null as TurnFacts
 const expanded = atom({ plugin: 'lucelis', key: 'expanded' } as const, false)
 const settings = atom({ plugin: 'lucelis', key: 'settings' } as const, DEFAULTS, { shape: 'settings-2' })
 const rev = atom({ plugin: 'lucelis', key: 'rev' } as const, 0)
+/** When Compact was pressed once (ms), waiting for the second press; 0 when not. */
+const compArmed = atom({ plugin: 'lucelis', key: 'comp-armed' } as const, 0)
 const note = atom({ plugin: 'lucelis', key: 'note' } as const, '')
 const paneView = atom({ plugin: 'lucelis', key: 'view' } as const, VIEW, { shape: 'view-2' })
 const upd = atom({ plugin: 'lucelis', key: 'update' } as const, { phase: 'idle', installed: '' } as UpdateState)
@@ -71,7 +74,7 @@ const ctxOf = (c: { tokens?: number; window: number; percent?: number }): Ctx | 
 async function loadSettings($: EngineInterface): Promise<Settings> {
   const s = (await $.store.get('settings')) as Partial<Settings> | undefined
   return s && typeof s === 'object'
-    ? { ...DEFAULTS, ...s, show: { ...DEFAULTS.show, ...(s.show ?? {}) }, warn: { ...DEFAULTS.warn, ...(s.warn ?? {}) }, aliases: Array.isArray(s.aliases) ? s.aliases : [] }
+    ? { ...DEFAULTS, ...s, show: { ...DEFAULTS.show, ...(s.show ?? {}) }, warn: { ...DEFAULTS.warn, ...(s.warn ?? {}) }, comp: { ...DEFAULTS.comp!, ...(s.comp ?? {}) }, aliases: Array.isArray(s.aliases) ? s.aliases : [] }
     : DEFAULTS
 }
 
@@ -295,6 +298,54 @@ async function copyUpdate($: EngineInterface): Promise<void> {
   else { try { await $.ui.toast(`Lucelis: Copying did not work. Type these into the prompt, one after the other: ${UPDATE_COMMANDS.replace('\n', ', then ')}`, { timeoutMs: 15_000 }) } catch { /* no surface */ } }
 }
 
+/** How long the first Compact press waits for the second before it lapses. */
+const COMP_ARM_MS = 8_000
+/** The ask shows, and a second press counts, only while it can still be answered. */
+const armedNow = (at: number, now: number) => !!at && now >= at && now - at <= COMP_ARM_MS
+let compArmGen = 0
+
+/**
+ * Compact on the bar. The first press only asks (the label reads "Compact?"); a second press within a few
+ * seconds runs the same compaction as /compact. One timer per first press undoes the ask;
+ * nothing runs on its own.
+ */
+async function pressComp($: EngineInterface): Promise<void> {
+  try {
+    // The second press counts only within COMP_ARM_MS of the first, by the clock, so an ask
+    // left over from a reload (its timer gone) can never turn one press into a compaction.
+    const now = await $.clock.now()
+    const at = await read($, compArmed)
+    if (!armedNow(at, now)) {
+      const gen = ++compArmGen
+      await update($, compArmed, () => now)
+      $.clock.after(COMP_ARM_MS, () => { if (gen === compArmGen) void update($, compArmed, () => 0).catch(() => undefined) })
+      return
+    }
+    compArmGen++
+    await update($, compArmed, () => 0)
+    const r = await runCompact(() => $.session.compact(), command => $.command.run({ command }))
+    if (r && (r as any).skip) { try { await $.ui.toast('Lucelis: Compacting was stopped by another hook. Nothing changed.') } catch { /* no surface */ } }
+  } catch (err) {
+    try { await $.ui.toast(`Lucelis: Compact could not run now (${String((err as Error)?.message ?? err).slice(0, 120)}). Wait until Claude has finished, or type /compact.`, { timeoutMs: 10_000 }) } catch { /* no surface */ }
+  }
+}
+
+/** True when `dir` is an existing folder (not a file); false on any error. */
+async function folderExists($: EngineInterface, dir: string): Promise<boolean> {
+  try { return (await $.fs.stat(dir)).kind === 'dir' } catch { return false }
+}
+
+/** Sets the export folder only if it exists; empty goes back to Documents. Says what happened. */
+async function setExportDir($: EngineInterface, text: string): Promise<void> {
+  const dir = text.trim().replace(/[\\/]+$/, '')
+  if (dir && !(await folderExists($, dir))) {
+    try { await $.ui.toast(`Lucelis: The folder ${dir} does not exist, so the export folder was not changed.`, { timeoutMs: 10_000 }) } catch { /* no surface */ }
+    return
+  }
+  await update($, settings, s => ({ ...s, exportDir: dir }))
+  await $.store.set('settings', await read($, settings))
+}
+
 /** Writes the CSV for [from, to] to the export folder and says where. */
 async function exportCsv($: EngineInterface, from: string, to: string): Promise<void> {
   try {
@@ -303,8 +354,13 @@ async function exportCsv($: EngineInterface, from: string, to: string): Promise<
     const st = await read($, settings)
     const home = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME')) || ''
     const dir = (st.exportDir || `${home}\\Documents`).replace(/[\\/]+$/, '')
+    if (!(await folderExists($, dir))) {
+      await $.ui.toast(`Lucelis export: The folder ${dir} does not exist. Set an existing folder under Export folder in Settings.`, { timeoutMs: 10_000 })
+      return
+    }
     const { text, rows } = toCsv(a, makeResolver(a, st.aliases ?? []), from, to)
-    const path = `${dir}\\${exportName(localDay(await $.clock.now(), a.tz))}`
+    const path = await freeExportPath(dir, localDay(await $.clock.now(), a.tz), p => $.fs.exists(p))
+    if (!path) { await $.ui.toast(`Lucelis export: There are already 99 exports from today in ${dir}. Move some, then export again.`, { timeoutMs: 10_000 }); return }
     await $.fs.write(path, text)
     await $.ui.toast(`Lucelis export: ${rows} row${rows === 1 ? '' : 's'} saved to ${path}`, { timeoutMs: 10_000 })
   } catch (err) {
@@ -484,7 +540,7 @@ export const register: Register = on => {
     const a = aggNow()
     return (
       <Box flexDirection="column">
-        {compactRow(ui, v, st, columns, isOpen, paneOpen, toggle, details, !!e.props.isWorking, layout)}
+        {compactRow(ui, v, st, columns, isOpen, paneOpen, toggle, details, !!e.props.isWorking, layout, { armed: armedNow(await read($, compArmed), now), onPress: () => { void pressComp($) } })}
         {isOpen ? snapshot(ui, v, columns, a?.tz ?? 0, now, hasSecondRow, sessionTab, compare, dashboard, true) : null}
       </Box>
     )
@@ -514,6 +570,14 @@ export const register: Register = on => {
       copyUpdate: () => { void copyUpdate($) },
       update: await read($, upd),
       exportCsv: (from, to) => { void exportCsv($, from, to) },
+      setExportDir: text => { void setExportDir($, text).catch(() => undefined) },
+      clearData: () => { void (async () => {
+        const msg = await clearData($)
+        await update($, note, () => msg)
+        await update($, paneView, x => ({ ...x, confirmClear: false }))
+        await update($, rev, r => r + 1)
+        await $.ui.toast(`Lucelis: ${msg}`, { timeoutMs: 10_000 })
+      })().catch(() => undefined) },
       news: await read($, news),
       dismissNews: () => { void update($, news, () => null) },
       copyNotes: () => { void (async () => {

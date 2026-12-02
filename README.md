@@ -50,6 +50,10 @@ Six short lines: SESSION, ACTIVITY, CONTEXT, CACHE, NEXT MESSAGE and IF SWITCHED
 - **NEXT MESSAGE** estimates what your next message would cost now, and what it would cost if the cache had gone cold.
 - **IF SWITCHED** shows the same prompt on the other models, with **Compare models ›** for the full table.
 
+### Compact (compact the conversation)
+
+A **Compact** button sits next to **Details**. Press it once and it asks **Compact?**; press again within eight seconds to run Claude Code's `/compact`. If you do not, it goes back to **Compact**. It is dimmed while Claude is working, because a conversation cannot be compacted during a reply. Settings → Compact button chooses when it shows: **Always**, **Never**, or **From a level** of context use (40 to 90%; 60% by default).
+
 ### 3. Details › (the Activity Dashboard)
 
 ![Activity Dashboard, Overview tab](assets/screenshots/overview.svg)
@@ -153,7 +157,7 @@ Only one plugin can draw the row above the prompt. If you also run another one t
 - **Compact bar items.** One toggle per item, listed in priority order. Each shows its state: shown, off, hidden by Minimal, no room at this width, or no data yet.
 - **Dashboard.** Default period and heatmap metric.
 - **Project aliases.** `C:\path\to\folder => Name` maps a folder and everything under it to one project. An alias named like an existing project joins it.
-- **Export.** **Export CSV** saves one row per day, project and model (token counts, responses, sessions; no conversation text) for the default period, to your Documents folder or a folder you set. It opens in Excel. *Sessions* counts the sessions with at least one reply on that day, in that project, from that model, so a session spanning several days or models appears in each of its rows. A project or model name that starts with `=`, `+`, `-` or `@` is written with a leading apostrophe, so a spreadsheet shows it as text instead of running it as a formula; Excel shows the apostrophe in the cell.
+- **Export.** **Export CSV** saves one row per day, project and model (token counts, responses, sessions; no conversation text) for the default period, to your Documents folder or a folder you set (it must already exist). It never replaces an earlier export. It opens in Excel. *Sessions* counts the sessions with at least one reply on that day, in that project, from that model, so a session spanning several days or models appears in each of its rows. A project or model name that starts with `=`, `+`, `-` or `@` is written with a leading apostrophe, so a spreadsheet shows it as text instead of running it as a formula; Excel shows the apostrophe in the cell.
 - **Updates.** Under About Lucelis at the bottom of Overview, **Check for updates** asks GitHub for the latest version number, only when you press it. If a newer one is out, the button becomes **Update to X.Y.Z**, with what that version brings underneath. Pressing it puts the two update commands on your clipboard to paste into the prompt; Lucelis never installs anything itself.
 
 A good everyday setup: Normal, Wrap to a second row on, and 5H, 7D, Cache, Context and Reset times on. Add the rest to taste.
@@ -179,7 +183,7 @@ They cover the input side only and exclude your new message and all output. Pric
 
 **Local-first • No telemetry • No model calls • Network only when you check for updates**
 
-Lucelis is local-first: it calls no model, has no telemetry, and makes no network request on its own. The one exception is the **Check for updates** button (About Lucelis, at the bottom of Overview): only when you press it, Lucelis downloads the public file `https://raw.githubusercontent.com/obiwong2579/Lucelis/main/.claude-plugin/plugin.json` to read the latest version number, and if that version is newer, the public `CHANGELOG.md` beside it to say what it brings. Nothing about you or your usage is sent.
+Lucelis is local-first: it calls no model, has no telemetry, and makes no network request on its own. The **Compact** button only asks Claude Code to run its own `/compact`, after your second press; that compaction is Claude Code's, exactly as if you typed `/compact`. The one exception is the **Check for updates** button (About Lucelis, at the bottom of Overview): only when you press it, Lucelis downloads the public file `https://raw.githubusercontent.com/obiwong2579/Lucelis/main/.claude-plugin/plugin.json` to read the latest version number, and if that version is newer, the public `CHANGELOG.md` beside it to say what it brings. Nothing about you or your usage is sent.
 
 | It reads | Why |
 |---|---|
@@ -192,9 +196,9 @@ Lucelis is local-first: it calls no model, has no telemetry, and makes no networ
 | `~/.claude/lucelis/cache-a.json`, `cache-b.json` | Aggregated counts per day, model and folder, plus per-session totals. |
 | Its plugin settings (Claude Code's plugin store) | Your bar settings and aliases; the last 5H / 7D figures and their reset times (for *last seen*); the last version you ran (for *Updated to*). |
 | `~/.claude/lucelis/claims/` | Only if you turned on a pop-up or notification: three empty folders per quota window you were told about (its reset minute and the minute either side, so sessions whose reset times differ by up to 2 minutes still agree), so your other open sessions do not tell you again. Old ones are removed an hour after their window resets. Making them runs a short `cmd.exe mkdir`. If that cannot run at all, the session tells you anyway, so in that rare case you may be told more than once. |
-| `Lucelis-export-<date>.csv`, only when you press Export CSV | In your Documents folder, or the folder you set. |
+| `Lucelis-export-<date>.csv`, only when you press Export CSV | In your Documents folder, or the folder you set. A second export on the same day gets `-2`, `-3` and so on; an earlier export is never replaced. |
 
-It never modifies a transcript. To remove everything it stored, delete `~/.claude/lucelis/`.
+It never modifies a transcript. To remove what it stored, press **Clear Lucelis data** in Settings (History data): after you confirm, it deletes the two cache files and the warning claims with a short `cmd.exe` run that names each file exactly. Your transcripts and settings stay. Or delete `~/.claude/lucelis/` by hand.
 
 ## Resource use
 

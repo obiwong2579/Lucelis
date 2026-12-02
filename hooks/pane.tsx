@@ -18,6 +18,9 @@ import { PRICES_AS_OF, PRICES_SOURCE, usd } from './prices'
 import { COLD, DAYS, EMPTY, GOOD, HOURS, INK, LINE, MUTED, ORANGE, WARM, dots, dur, modelName, pct, signed, tok, trend, when } from './fmt'
 import { LEVELS } from './warn'
 
+/** Context levels (% full) the Compact button can appear from. */
+export const COMP_LEVELS = [40, 50, 60, 70, 80, 90] as const
+
 type El = { Box: any; Text: any; Button: any; Svg?: any; Input?: any }
 type Act = {
   setView: (fn: (v: PaneView) => PaneView) => void
@@ -30,6 +33,10 @@ type Act = {
   update: UpdateState
   /** Writes the CSV for the period shown. */
   exportCsv: (from: string, to: string) => void
+  /** Sets the export folder if it exists (empty: back to Documents); says so if it does not. */
+  setExportDir?: (text: string) => void
+  /** Deletes Lucelis' own history cache and warning claims (after the pane's confirmation). */
+  clearData?: () => void
   /** "Updated to X" after an update, until dismissed. Full notes copies the link (no pop-up). */
   news?: News | null
   dismissNews?: () => void
@@ -670,6 +677,16 @@ export const paneTree = (ui: El, a: Agg | null, v: View, pv: PaneView, st: Setti
       out.push(<Box key="st-wb" marginTop={1}>{note1('st-w', `The bar is ${bandColumns} columns wide now${waiting.length ? `: no room for ${waiting.join(', ')}. This pane narrows the bar while it is open. Close it (Details) or widen the window and they appear, in the order above. Turning an item off gives its room to the next one.` : ' and every enabled item with data fits.'}`, waiting.length ? ORANGE : MUTED)}</Box>)
     } else if (!st.isOn) out.push(note1('st-w', 'The bar is off, so no item is drawn.'))
     out.push(note1('st-e', 'A toggle always wins: nothing is forced onto the bar. With every item off the bar says so and keeps its two buttons.'))
+    // Compact button next to Details: when it shows, and from what context level.
+    const cp = st.comp ?? { show: 'threshold' as const, at: 60 }
+    const setComp = (p: Partial<NonNullable<Settings['comp']>>) => act.setSettings(x => ({ ...x, comp: { ...(x.comp ?? { show: 'threshold', at: 60 }), ...p } }))
+    out.push(<Box key="cp-gap" marginTop={1}>{setting('cp1', 'Compact button', ([['always', 'Always'], ['threshold', 'From a level'], ['never', 'Never']] as const).map(([m, label]) => choice(`cp-${m}`, label, cp.show === m, () => setComp({ show: m }))),
+      cp.show === 'never' ? 'Never: no Compact button on the bar.'
+        : `A Compact button next to Details${cp.show === 'threshold' ? `, shown once the context is ${cp.at}% full or more` : ''}. Press it, then press again (it reads Compact?) within a few seconds to run /compact (Claude summarises the conversation so far). Dimmed while Claude is working.`)}</Box>)
+    if (cp.show === 'threshold') {
+      out.push(setting('cp2', 'Show from', COMP_LEVELS.map(n => choice(`cp-at-${n}`, `${n}%`, cp.at === n, () => setComp({ at: n }))),
+        'How full the context must be (CTX on the bar) before Compact appears.'))
+    }
 
     // ---- 3. Low-quota warning: one choice per quota
     const w = st.warn
@@ -741,7 +758,19 @@ export const paneTree = (ui: El, a: Agg | null, v: View, pv: PaneView, st: Setti
       <Button key="export" variant="secondary" label={`Export CSV · ${PERIOD_LABEL[period]}`} onPress={() => act.exportCsv(rg.from, rg.to)} />,
     ], `One row per day, project and model with token counts, for the default period; no conversation text. Saved to ${st.exportDir || 'your Documents folder'}.`)}</Box>)
     if (Input) {
-      out.push(<Input key="export-dir" label="Export folder" value={st.exportDir ?? ''} placeholder="C:\Users\you\Documents" submitLabel="Set" onSubmit={(text: string) => act.setSettings(x => ({ ...x, exportDir: text.trim().replace(/[\\/]+$/, '') }))} />)
+      out.push(<Input key="export-dir" label="Export folder" value={st.exportDir ?? ''} placeholder="C:\Users\you\Documents" submitLabel="Set" onSubmit={(text: string) => act.setExportDir ? act.setExportDir(text) : act.setSettings(x => ({ ...x, exportDir: text.trim().replace(/[\\/]+$/, '') }))} />)
+    }
+    if (act.clearData) {
+      const clear = act.clearData
+      const buttons = pv.confirmClear
+        ? [
+            <Button key="clear-yes" variant="secondary" label="Delete the cache" onPress={clear} />,
+            <Button key="clear-no" variant="secondary" label="Cancel" onPress={() => act.setView(x => ({ ...x, confirmClear: false }))} />,
+          ]
+        : [<Button key="clear" variant="secondary" label="Clear Lucelis data" onPress={() => act.setView(x => ({ ...x, confirmClear: true }))} />]
+      out.push(<Box key="clr-gap" marginTop={1}>{setting('clr1', 'Clear data', buttons,
+        'Deletes the history cache in ~/.claude/lucelis and any low-quota warning claims. Your transcripts and settings are not touched. History is read again from your transcripts at the next refresh.')}</Box>)
+      if (pv.confirmClear) out.push(note1('clr-q', 'Delete the history cache now? This cannot be undone, but nothing is lost: it is rebuilt from your transcripts.', WARM))
     }
     out.push(<Box key="st-svb" marginTop={2}>{note1('st-sv', `Settings are saved at once and kept across sessions.${act.hover ? ' Point at a title with ⓘ to see what it does.' : ''} Version and updates: About Lucelis, at the bottom of Overview.`)}</Box>)
   }

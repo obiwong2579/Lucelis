@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 — 2026-12-02
+
+- **Compact button.** Next to Details on the bar: press once, then again to run `/compact`. Dimmed while Claude is working. Settings → Compact button: Always, Never, or From a level of context use (60% by default).
+- **Clear Lucelis data.** A button in Settings, under History data, deletes Lucelis' history cache and any low-quota warning claims, after you confirm. Your transcripts and settings are not touched, and history is read again at the next refresh.
+- **Exports never overwrite.** A second Export CSV on the same day is saved as `Lucelis-export-<date>-2.csv` and so on, instead of replacing the first file.
+- **Export folder check.** Setting an export folder that does not exist is refused with a plain message, and the folder you had stays. Export also says so if the folder has gone missing since.
+
 ## 1.1.0 — 2026-11-11
 
 - **Low-quota warning.** One choice per quota, 5H and 7D: Off, 10, 20, 30 or 40% left (30% by default). At or under it, that figure and the logo turn red. Optional, all off by default: a pop-up in the app, a Windows notification, and a "quota is back" notification at the reset time; at most once per quota window, from one of your open sessions (they agree through atomically created folders, even when their reset times differ by up to 2 minutes).

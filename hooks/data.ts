@@ -7,7 +7,8 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Agg, FileTask } from './agg'
 import type { Io, Mem, Paths } from './core'
-import { loadCore, refreshCore } from './core'
+import { SLOTS, loadCore, refreshCore } from './core'
+import { parseKey } from './warn'
 
 /** Output budget per extractor call, in characters (stdout is cut at 4 MiB). */
 const MAX_OUT = 2_000_000
@@ -60,4 +61,46 @@ export async function refresh($: EngineInterface, full = false): Promise<string>
 export async function ensureLoaded($: EngineInterface): Promise<void> {
   if (mem.held) return
   try { await loadCore(makeIo($), await paths($), mem) } catch { mem.held = null }
+}
+
+/**
+ * The cmd.exe script for Clear Lucelis data: deletes the two cache files and the given
+ * warning-claim folders (and the claims folder if that leaves it empty). It names every
+ * file and folder exactly: no wildcards, no recursive delete, never a transcript or the
+ * settings. Exit 0: the cache files are gone; 3: one is still there. Refused (null) unless
+ * `dir` ends in \lucelis and has no character cmd would expand or misread, and every claim
+ * name is a real claim name.
+ */
+export const clearScript = (dir: string, claims: readonly string[]): string | null => {
+  if (/[%"^!<>|&\r\n]/.test(dir) || !/[\\/]lucelis$/i.test(dir) || claims.some(c => !parseKey(c))) return null
+  const lines = ['@echo off']
+  for (const s of SLOTS) lines.push(`del /f /q "${join(dir, s)}" 2>nul`)
+  for (const c of claims) lines.push(`rmdir "${join(dir, 'claims', c)}" 2>nul`)
+  lines.push(`del /f /q "${join(dir, 'claims', 'README.txt')}" 2>nul`, `rmdir "${join(dir, 'claims')}" 2>nul`)
+  for (const s of SLOTS) lines.push(`if exist "${join(dir, s)}" exit 3`)
+  lines.push('exit 0', '')
+  return lines.join('\r\n')
+}
+
+/**
+ * Deletes Lucelis' own history cache and warning claims, then forgets the history held in
+ * memory. Waits for a refresh in progress first. Resolves a one-line note; never rejects.
+ */
+export async function clearData($: EngineInterface): Promise<string> {
+  try {
+    if (running) await running.catch(() => undefined)
+    const { dir } = await paths($)
+    let claims: string[] = []
+    try { claims = (await $.fs.list(join(dir, 'claims'))).filter(e => e.kind === 'dir' && parseKey(e.name)).map(e => e.name) } catch { claims = [] }
+    const script = clearScript(dir, claims)
+    if (!script) return `Nothing was deleted: the folder ${dir} cannot be handled safely. Delete it by hand if you want.`
+    const r = await $.process.run(['cmd.exe', '/d', '/q'], { stdin: script, timeoutMs: 10_000 })
+    mem.held = null
+    mem.seq = 0
+    return r.exitCode === 0
+      ? 'History cache deleted. Your transcripts and settings were not touched. History is read again at the next refresh.'
+      : 'Some of the history cache could not be deleted (a file may be in use). Try again in a moment.'
+  } catch (err) {
+    return `Clearing failed: ${String((err as Error)?.message ?? err).slice(0, 160)}`
+  }
 }

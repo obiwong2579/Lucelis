@@ -49,6 +49,11 @@ export type Settings = {
   warn: { h5: number; d7: number; toast: boolean; notify: boolean; back: boolean }
   /** Where CSV exports go; empty: the Documents folder. */
   exportDir: string
+  /**
+   * The /comp button under Details (1.2.0), which runs Claude Code's /compact after a second
+   * press. `show`: always, never, or once the context is at least `at`% full.
+   */
+  comp?: { show: 'always' | 'never' | 'threshold'; at: number }
 }
 
 /** What the Activity pane is showing. */
@@ -62,6 +67,8 @@ export type PaneView = {
   help: boolean
   /** Settings: the list of detected project folders is open. */
   folders?: boolean
+  /** Settings: Clear Lucelis data was pressed once and waits for Delete or Cancel. */
+  confirmClear?: boolean
 }
 
 /** Where a Check for updates stands (About Lucelis, on Overview). */
@@ -88,6 +95,7 @@ declare module 'claude-code' {
       expanded: boolean
       /** Bumped after the history aggregate changes, so drawings that read it redraw. */
       rev: number
+      'comp-armed': number
       /** A short line about the last refresh (or an error), shown in the pane. */
       note: string
       settings: Shaped<Settings>

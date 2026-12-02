@@ -52,4 +52,16 @@ export const toCsv = (a: Agg, resolve: Resolver, from: string, to: string): { te
 }
 
 /** Lucelis-export-2026-11-11.csv */
-export const exportName = (today: string) => `Lucelis-export-${today}.csv`
+export const exportName = (today: string, n = 1) => `Lucelis-export-${today}${n > 1 ? `-${n}` : ''}.csv`
+
+/**
+ * The first export path in `dir` that does not exist yet: Lucelis-export-<day>.csv, then
+ * -2, -3 and so on, so an export never replaces an earlier one. Null after 99 tries.
+ */
+export async function freeExportPath(dir: string, today: string, exists: (p: string) => Promise<boolean>): Promise<string | null> {
+  for (let n = 1; n <= 99; n++) {
+    const p = `${dir}\\${exportName(today, n)}`
+    if (!(await exists(p))) return p
+  }
+  return null
+}

@@ -63,6 +63,8 @@ const SEP_TIGHT = 1 // " "
 /** The More / Details buttons at the end of the compact row, in columns (full labels / glyphs). */
 const BUTTONS = 20
 const BUTTONS_NARROW = 6
+/** The Compact button and its gap, when it shows: "Compact" or "Compact?" (8) + 2. */
+const COMP_COLS = 10
 /** Below this many columns the band's buttons become glyphs and the snapshot's labels short. */
 export const NARROW = 56
 /** The label column of the snapshot (bold labels must not wrap on a proportional font). */
@@ -199,7 +201,7 @@ export const barLayout = (v: View, st: Settings, columns: number, canGlyph = tru
   // The mark leads the bar whenever it is on and the surface can draw it; only a very narrow
   // bar (glyph buttons) drops it, so 5H and 7D always keep their place.
   const glyph = !!st.logo && canGlyph && !narrow
-  const room = columns - (narrow ? BUTTONS_NARROW : BUTTONS) - 2 - (glyph ? GLYPH : 0)
+  const room = columns - (narrow ? BUTTONS_NARROW : BUTTONS) - 2 - (glyph ? GLYPH : 0) - (compShown(v, st) ? COMP_COLS : 0)
   // Tight before dropping: each tier is tried while a usage part is still left out.
   const lost = (shown: Shown[]) => first.some(p => p.prio <= USAGE && !p.after && !shown.some(s => s.key === p.key))
   let tier: 0 | 1 | 2 = 0
@@ -227,7 +229,31 @@ export const barLayout = (v: View, st: Settings, columns: number, canGlyph = tru
 }
 
 /** `layout`: the bar's layout for this draw, when the caller already has it (it is worked out once). */
-export const compactRow = (ui: El, v: View, st: Settings, columns: number, expanded: boolean, paneOpen: boolean, onMore: () => void, onDetails: () => void, working = false, layout?: Layout) => {
+/** Whether the Compact button shows now: always, never, or once the context is at least `at`% full. */
+export const compShown = (v: View, st: Settings): boolean => {
+  const c = st.comp ?? { show: 'threshold', at: 60 }
+  if (c.show === 'always') return true
+  if (c.show === 'never') return false
+  return !!v.ctx && v.ctx.percent >= c.at
+}
+
+/**
+ * Compacts: the engine's compact call; or, where the engine says it is not available in a
+ * headless (SDK) session, as in the desktop app, the /compact command itself, run the way
+ * Claude Code asks plugins to run a command. Any other failure is passed on.
+ */
+export async function runCompact(compact: () => Promise<unknown>, runCommand: (command: string) => Promise<unknown>): Promise<unknown> {
+  try { return await compact() } catch (err) {
+    if (!/headless/i.test(String((err as Error)?.message ?? err))) throw err
+    await runCommand('compact')
+    return undefined
+  }
+}
+
+/** The Compact button: `armed` after the first press (the second press compacts); `busy` while Claude works. */
+export type Comp = { armed: boolean; onPress: () => void }
+
+export const compactRow = (ui: El, v: View, st: Settings, columns: number, expanded: boolean, paneOpen: boolean, onMore: () => void, onDetails: () => void, working = false, layout?: Layout, comp?: Comp) => {
   const { Box, Text, Button } = ui
   const Svg = (ui as any).Svg
   const L = layout ?? barLayout(v, st, columns, !!Svg)
@@ -252,6 +278,15 @@ export const compactRow = (ui: El, v: View, st: Settings, columns: number, expan
   // The optional fill sits behind the items only. More / Details are the app's own buttons and
   // take the app's text colour, so they stay on the app's background and read in any theme.
   const fill = st.bg ? BG : undefined
+  // Compact sits on the top row between More and Details. Stacked under Details, the app's hover
+  // highlights of the two buttons overlapped. Its room is reserved in barLayout (COMP_COLS). It
+  // cannot run while Claude works (the engine refuses a compact during a turn), so it is drawn
+  // dimmed then, not pressable.
+  const compEl = comp && compShown(v, st)
+    ? working
+      ? <Text key="comp" color={EMPTY}>Compact</Text>
+      : <Button key="comp-btn" plain label={comp.armed ? 'Compact?' : 'Compact'} onPress={comp.onPress} />
+    : null
   return (
     <Box key="bar" flexDirection="column">
       <Box key="row" flexDirection="row" alignItems="center">
@@ -259,6 +294,8 @@ export const compactRow = (ui: El, v: View, st: Settings, columns: number, expan
         <Box key="grow" flexGrow={1} />
         <Button key="more" plain label={L.narrow ? (expanded ? '▴' : '▾') : expanded ? 'Less ▴' : 'More ▾'} onPress={onMore} />
         <Text key="gap">  </Text>
+        {compEl}
+        {compEl ? <Text key="gap2">  </Text> : null}
         <Button key="details" plain label={L.narrow ? (paneOpen ? '✕' : '›') : paneOpen ? 'Details ✕' : 'Details ›'} onPress={onDetails} />
         <Text key="end"> </Text>
       </Box>
