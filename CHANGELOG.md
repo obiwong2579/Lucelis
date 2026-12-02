@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1 — 2026-12-03
+
+- **Task Progress:** a row of faint dots no longer shows over the pill (the pressable area on the pill used a blank character that the desktop font drew as dots).
+
 ## 1.3.0 — 2026-12-03
 
 - **Task Progress** (desktop app, off by default; Settings → Task Progress). When Claude keeps a task list, a slim track above the bar fills as the steps are done, with a pill naming the current kind of work in one word (Exploring, Building, Testing…). Press the pill to see what Claude did in that step; press the count beside it (4/5, or 80% if you prefer) for every step with its time. While agents run, a row for each: name, model, current tool and time. Lucelis only watches the app's task list and the tools used; it changes nothing, adds nothing to Claude's instructions, and keeps all of it for the session only. Step details name files and commands, or (Settings) only the kind of action.

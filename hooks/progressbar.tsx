@@ -12,8 +12,8 @@ import { EMPTY, GOOD, MUTED, ORANGE, RED, YELLOW } from './fmt'
 import { dur, kindLabel, stepMs, stepWord } from './progress'
 import { PX_PER_COL, agentsSvg, bandPx, dividerSvg, trackSvg } from './progresssvg'
 
-/** A space as wide as a digit: the blank label of the press target over the pill. */
-const FIG_SPACE = String.fromCharCode(0x2007)
+/** A non-breaking space: the blank label of the press target over the pill (a figure space drew as a dot in the desktop font). */
+const BLANK = String.fromCharCode(0xa0)
 
 type El = { Box: any; Text: any; Button: any }
 
@@ -221,7 +221,7 @@ export function progressRows(ui: El, p: Progress, st: Settings, columns: number,
           <Box key="tp-pill-hit" position="absolute" left={0} right={0} top={0} flexDirection="row">
             <Box key="a" width={0} flexGrow={before} />
             <Box key="p" width={0} flexGrow={Math.round(pic.pill.w)} justifyContent="center">
-              <Button key="tp-pill" plain label={FIG_SPACE.repeat(pillCols)} onPress={act.onFollow} />
+              <Button key="tp-pill" plain label={BLANK.repeat(pillCols)} onPress={act.onFollow} />
             </Box>
             <Box key="z" width={0} flexGrow={after} />
           </Box>
