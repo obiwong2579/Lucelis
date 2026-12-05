@@ -25,7 +25,7 @@ Lucelis has three levels. Each one opens the next.
 | `5H 59% · 3h40m` | 5-hour quota **left**, and time until it resets. |
 | `7D 13% · 4d5h` | 7-day quota **left**, and time until it resets. |
 | `WARM 58m` / `COLD` | Prompt-cache state for this conversation and minutes until it goes cold. Inferred, see below. |
-| `CTX 44%` | Context window **used** by this conversation. |
+| `CTX 44% (400K)` | Context **used** by this conversation, measured against the auto-compact window in brackets (what `/autocompact` sets, the same figure as the desktop app's Context panel and `/context`). With auto-compact off, against the model's full window. A change to `/autocompact` shows at Claude's next reply. Left out right after a compaction until Claude's next reply. |
 | `ATLAS` | Current project. |
 | `Session 1.95M` | Activity tokens of this session so far. |
 | `Today 923K` | Activity tokens of this project since local midnight. |

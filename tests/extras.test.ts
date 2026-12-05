@@ -8,6 +8,7 @@ import { barLayout, compactParts } from '../hooks/bar'
 import { envelope } from '../hooks/core'
 import { GOOD, MUTED, RED } from '../hooks/fmt'
 import type { View } from '../hooks/model'
+import { view } from '../hooks/model'
 import { whatsNew } from '../hooks/update'
 import { exportName, field, safeText, toCsv } from '../hooks/csv'
 import { makeResolver } from '../hooks/agg'
@@ -188,6 +189,29 @@ const VIEW = {
   session: { project: { key: 'p', name: 'Workspace', source: 'root' }, model: 'claude-opus-5-5', elapsedMs: 3600e3, tokens: 100_000 },
 } as unknown as View
 const ST = { mode: 'normal', wrap: false, logo: true, show: { h5: true, d7: true, cache: true, ctx: true, resets: true, today: false, session: true, elapsed: false, trend: false, project: true, model: false }, warn: { h5: 30, d7: 30, toast: false, notify: false, back: false } } as any
+test('context view: the auto-compact window when set, else the model window', () => {
+  const base = { now: 0, windows: [], cache: null, turn: null, model: null, sid: null, cwd: null, startedAt: null, aliases: [], agg: null } as any
+  const lim = view({ ...base, ctx: { tokens: 370_000, window: 1_000_000, percent: 37 }, ctxLimit: 400_000 }).ctx!
+  expect(lim.percent).toBe(93)
+  expect(lim.window).toBe(400_000)
+  expect(lim.left).toBe(30_000)
+  expect(lim.isNearLimit).toBe(true)
+  expect(lim.isLimit).toBe(true)
+  const full = view({ ...base, ctx: { tokens: 370_000, window: 1_000_000, percent: 37 }, ctxLimit: null }).ctx!
+  expect(full.percent).toBe(37)
+  expect(full.window).toBe(1_000_000)
+  expect(full.isLimit).toBe(false)
+  // Past the window (compaction about to run): never over 100%.
+  expect(view({ ...base, ctx: { tokens: 420_000, window: 1_000_000, percent: 42 }, ctxLimit: 400_000 }).ctx!.percent).toBe(100)
+})
+
+test('bar: "CTX 41% (1M)" in full, "CTX 41%" when shorter', () => {
+  const L = barLayout(VIEW, ST, 200)
+  expect(text(L)).toContain('CTX 41% (1M)')
+  const ctxPart = compactParts(VIEW, ST).find(p => p.key === 'ctx')!
+  expect(ctxPart.forms.map(f => f.map(s => s[0]).join(''))).toEqual(['CTX 41% (1M)', 'CTX 41%'])
+})
+
 const text = (L: ReturnType<typeof barLayout>) => L.rows[0].map((p, i) => (i && !p.after ? (L.tier ? ' ' : ' │ ') : '') + p.segs.map(s => s[0]).join('')).join('')
 const colourOf = (L: ReturnType<typeof barLayout>, key: string) => L.rows[0].find(p => p.key === key)?.segs[1][1]
 

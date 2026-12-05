@@ -20,7 +20,7 @@ const histAgg = () => {
 }
 
 /** `files`: paths that exist; `dirs`: folders that exist (for fs.stat); `exit`: cmd's exit code. */
-type Opts = { files?: string[]; dirs?: string[]; exit?: number; claims?: string[]; ctx?: number; store?: Record<string, unknown>; compact?: (e: any) => unknown }
+type Opts = { files?: string[]; dirs?: string[]; exit?: number; claims?: string[]; ctx?: number; limit?: number; store?: Record<string, unknown>; compact?: (e: any) => unknown }
 
 const boot = async ($: any, on: any, o: Opts = {}) => {
   const calls = { toast: [] as string[], writes: [] as string[], runs: [] as string[], compact: [] as any[], prompts: [] as string[] }
@@ -30,7 +30,7 @@ const boot = async ($: any, on: any, o: Opts = {}) => {
   on('store.get', (_: any, e: any) => ({ value: o.store?.[e.key] }))
   on('store.set', () => ({ value: undefined }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
-  on('session.usage', () => ({ value: { startedAt: NOW - 60e3, context: { window: 1_000_000, tokens: (o.ctx ?? 0) * 10_000, percent: o.ctx ?? 0 }, rateLimits: [{ kind: 'five_hour', percentUsed: 40, resetsAt: '2026-11-11T12:30:00Z' }] } }))
+  on('session.usage', (_: any, e: any) => ({ value: { startedAt: NOW - 60e3, context: { window: 1_000_000, tokens: (o.ctx ?? 0) * 10_000, percent: o.ctx ?? 0, breakdown: e?.breakdown && o.limit ? { rawMaxTokens: o.limit, isAutoCompactEnabled: true } : undefined }, rateLimits: [{ kind: 'five_hour', percentUsed: 40, resetsAt: '2026-11-11T12:30:00Z' }] } }))
   on('session.id', () => ({ value: 's1' }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('session.repo', () => ({ value: null }))
@@ -382,5 +382,45 @@ test('Task Progress: details opened from the pill follow the current step as the
   await band.press({ key: 'tp-li-0' })
   await $.tool.call({ tool: PLAN, advance: true } as any)
   expect(JSON.stringify(await band.find({ key: 'tp-details' }))).toContain('Read the code')
+  await band.unmount()
+})
+
+// ---------------------------------------------------------------- context against the auto-compact window
+
+test('CTX is measured against the auto-compact window and names it: "CTX 75% (400K)"', async ($, on) => {
+  await boot($, on, { ctx: 30, limit: 400_000 }) // 300K used of a 1M model window, auto-compact at 400K
+  const band = await $.ui.mount({ plugin: 'lucelis', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  const s = JSON.stringify(await band.find({}))
+  expect(s).toContain('75%')
+  expect(s).toContain('(400K)')
+  expect(s).not.toContain('30%')
+  // 75% is past the Compact button's default level (60%), measured the same way.
+  expect(await band.find({ key: 'comp-btn' })).not.toBe(undefined)
+  await band.unmount()
+})
+
+test('CTX with auto-compact off or unknown: the model window, named too', async ($, on) => {
+  await boot($, on, { ctx: 30 })
+  const band = await $.ui.mount({ plugin: 'lucelis', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  const s = JSON.stringify(await band.find({}))
+  expect(s).toContain('30%')
+  expect(s).toContain('(1M)')
+  await band.unmount()
+})
+
+test('after a compaction CTX is left out until the next reply; one by a subagent or a precompute changes nothing', async ($, on) => {
+  const b = await boot($, on, { ctx: 70, limit: 1_000_000, compact: () => ({ messages: [{ role: 'user', text: 'Summary of the conversation so far.', toolUses: [] }] }) })
+  const band = await $.ui.mount({ plugin: 'lucelis', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  expect(JSON.stringify(await band.find({}))).toContain('CTX ')
+  const messages = [{ role: 'user', text: 'Hello', toolUses: [] }]
+  // A subagent's own compaction and a precompute leave the main figure alone.
+  await $.session.compact({ trigger: 'auto', agentId: 'a1', messages } as any).catch(() => undefined)
+  await $.session.compact({ trigger: 'precompute', messages } as any).catch(() => undefined)
+  expect(JSON.stringify(await band.find({}))).toContain('CTX ')
+  // The person's /compact (or auto-compact) of the main conversation: left out until the next reply.
+  await $.session.compact({ trigger: 'manual', messages } as any)
+  await settle(() => false) // let the redraw land
+  expect(b.calls.compact.length).toBeGreaterThan(0)
+  expect(JSON.stringify(await band.find({}))).not.toContain('CTX ')
   await band.unmount()
 })

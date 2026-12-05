@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.2 — 2026-12-06
+
+- **Context matches the app.** CTX is now measured against the auto-compact window (what `/autocompact` sets, and what the desktop app's Context panel and `/context` use), and the bar names it: `CTX 90% (400K)`. Before, it was measured against the model's full window, so it could read 36% while the session was about to auto-compact. With auto-compact off, the model's full window. Details says which: "40K remaining of 400K (auto-compact)". The Compact button's level is read the same way. After you change `/autocompact`, the bar follows at Claude's next reply.
+- **No stale figure after a compaction.** CTX is left out right after a compaction until Claude's next reply brings a new figure, instead of showing the size from before.
+
 ## 1.3.1 — 2026-12-03
 
 - **Task Progress:** a row of faint dots no longer shows over the pill (the pressable area on the pill used a blank character that the desktop font drew as dots).

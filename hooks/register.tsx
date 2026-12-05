@@ -52,6 +52,8 @@ const VIEW: PaneView = { period: null, heat: null, modelBy: 'tokens', project: n
 const windows = atom({ plugin: 'lucelis', key: 'windows' } as const, [] as Window[])
 const cache = atom({ plugin: 'lucelis', key: 'cachewatch' } as const, null as CacheWatch | null)
 const ctx = atom({ plugin: 'lucelis', key: 'ctx' } as const, null as Ctx | null)
+/** The auto-compact window CTX is measured against; null: the model's full window. */
+const ctxLimit = atom({ plugin: 'lucelis', key: 'ctx-limit' } as const, null as number | null)
 const live = atom({ plugin: 'lucelis', key: 'live' } as const, null as Live | null)
 const turn = atom({ plugin: 'lucelis', key: 'turn' } as const, null as TurnFacts | null)
 const expanded = atom({ plugin: 'lucelis', key: 'expanded' } as const, false)
@@ -74,6 +76,19 @@ const plainWindows = (list: readonly Window[]): Window[] => {
 }
 const ctxOf = (c: { tokens?: number; window: number; percent?: number }): Ctx | null =>
   c.tokens && c.tokens > 0 ? { tokens: c.tokens, window: c.window, percent: c.percent ?? null } : null
+
+/**
+ * Reads the auto-compact window (what /autocompact sets, and what /context and the desktop
+ * panel measure against). The 'summary' breakdown is estimated locally: no request is sent.
+ * Read at session start, after a compaction and when a turn ends; never on a timer.
+ */
+async function refreshLimit($: EngineInterface): Promise<void> {
+  try {
+    const b = (await $.session.usage({ breakdown: 'summary' })).context.breakdown
+    const n = b && b.isAutoCompactEnabled !== false && Number.isFinite(b.rawMaxTokens) && b.rawMaxTokens > 0 ? b.rawMaxTokens : null
+    if ((await read($, ctxLimit)) !== n) await update($, ctxLimit, () => n)
+  } catch { /* keep the last one */ }
+}
 
 /** Settings from $.store, with any field a newer version added filled from the defaults. */
 async function loadSettings($: EngineInterface): Promise<Settings> {
@@ -427,6 +442,7 @@ export const register: Register = on => {
     const shown = own.length ? own : await loadSeen($, await $.clock.now())
     await update($, windows, () => shown)
     await update($, ctx, () => ctxOf(u.context))
+    await refreshLimit($)
     const sid = await $.session.id()
     await update($, live, () => ({ sid, startedAt: u.startedAt || null }))
     for (const [name, description] of [
@@ -561,6 +577,7 @@ export const register: Register = on => {
     const model = e.usage?.model ?? (await $.session.model())
     const now = await $.clock.now()
     await update($, ctx, c => ctxOf(usage.context) ?? c)
+    void refreshLimit($)
     // The first reply: "last seen" figures give way to this session's own (or to none).
     if ((await read($, windows)).some(w => w.stale)) await update($, windows, () => plainWindows(usage.rateLimits))
     await update($, cache, w => turnEnded(w, now, e.durationMs, { context: usage.context.tokens, window: usage.context.window, model }))
@@ -572,6 +589,26 @@ export const register: Register = on => {
       }))
     }
     void syncSoon($)
+    return r
+  })
+
+  // A setting changed (perhaps the auto-compact window): read the window again. Observe only.
+  on('config.set', async ($, e, next) => {
+    const r = await next(e)
+    void refreshLimit($)
+    return r
+  })
+
+  // A compaction: the old context figure describes the conversation before it, and the engine has
+  // no new one until the next reply, so CTX is left out until then. Observe only: one next(e).
+  on('session.compact', async ($, e, next) => {
+    const r = await next(e)
+    try {
+      if (e.trigger !== 'precompute' && !e.agentId && !(r as { skip?: string }).skip) {
+        await update($, ctx, () => null)
+        void refreshLimit($)
+      }
+    } catch { /* keep the figure */ }
     return r
   })
 
@@ -597,6 +634,7 @@ export const register: Register = on => {
       windows: await read($, windows),
       cache: await read($, cache),
       ctx: await read($, ctx),
+      ctxLimit: await read($, ctxLimit),
       turn: await read($, turn),
       model: await $.session.model(),
       sid: lv?.sid ?? null,
@@ -655,7 +693,7 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const a = aggNow()
     const v = view({
-      now, windows: await read($, windows), cache: await read($, cache), ctx: await read($, ctx), turn: await read($, turn),
+      now, windows: await read($, windows), cache: await read($, cache), ctx: await read($, ctx), ctxLimit: await read($, ctxLimit), turn: await read($, turn),
       model: await $.session.model(), sid: lv?.sid ?? null, cwd: await cwdNow($), startedAt: lv?.startedAt ?? null, aliases: st.aliases ?? [], agg: a,
     })
     const setSettings = (fn: (s: Settings) => Settings) => {

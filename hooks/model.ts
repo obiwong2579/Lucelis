@@ -33,7 +33,8 @@ export type View = {
   }
   composition: Composition | null
   costs: CostRow[] | null
-  ctx: null | { percent: number; tokens: number; window: number; left: number; isNearLimit: boolean }
+  /** `window` is the auto-compact window when `isLimit`, else the model's full window. */
+  ctx: null | { percent: number; tokens: number; window: number; left: number; isNearLimit: boolean; isLimit: boolean }
   session: null | {
     project: Project | null
     model: string | null
@@ -71,6 +72,8 @@ export type Inputs = {
   windows: readonly Window[]
   cache: CacheWatch | null
   ctx: Ctx | null
+  /** The auto-compact window (tokens) CTX is measured against; null or absent: the model's full window. */
+  ctxLimit?: number | null
   turn: TurnFacts | null
   model: string | null
   sid: string | null
@@ -122,14 +125,19 @@ export const view = (i: Inputs): View => {
   }
 
   const x = i.ctx
-  const ctx = x && x.window > 0 && x.tokens > 0
+  // Measured against the auto-compact window when there is one (what /autocompact sets, and
+  // what /context and the desktop panel use), so CTX reaches 100% where compaction runs.
+  const lim = i.ctxLimit && Number.isFinite(i.ctxLimit) && i.ctxLimit > 0 ? i.ctxLimit : null
+  const win = x ? lim ?? x.window : 0
+  const ctx = x && win > 0 && x.tokens > 0
     ? {
-        percent: x.percent ?? Math.round((x.tokens / x.window) * 100),
+        percent: lim ? Math.min(100, Math.round((x.tokens / lim) * 100)) : x.percent ?? Math.round((x.tokens / x.window) * 100),
         tokens: x.tokens,
-        window: x.window,
-        left: Math.max(0, x.window - x.tokens),
-        // Concrete risk only: within 10% of the model's real window.
-        isNearLimit: x.tokens / x.window >= 0.9,
+        window: win,
+        left: Math.max(0, win - x.tokens),
+        // Concrete risk only: within 10% of the window measured against.
+        isNearLimit: x.tokens / win >= 0.9,
+        isLimit: lim !== null,
       }
     : null
 

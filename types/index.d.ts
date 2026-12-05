@@ -109,6 +109,8 @@ declare module 'claude-code' {
       windows: Window[]
       cachewatch: CacheWatch | null
       ctx: Ctx | null
+      /** The auto-compact window in tokens (as /context and the desktop panel measure against), or null when auto-compact is off or unknown. */
+      'ctx-limit': number | null
       live: Live | null
       turn: TurnFacts | null
       expanded: boolean

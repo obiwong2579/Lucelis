@@ -11,7 +11,7 @@
 //      Detailed always draws two rows: usage on the first, the session's items on
 //      the second. No item is forced on: a toggle always wins.
 // Labels are as short as they stay clear: "5H 14%" is what is LEFT (green from 70%,
-// red at or under the low level, yellow between), "CTX 24%" is what is USED, K / M figures are tokens, "Today" is this project.
+// red at or under the low level, yellow between), "CTX 24% (400K)" is what is USED of the auto-compact window, K / M figures are tokens, "Today" is this project.
 //   4. Width: items are placed in priority order (ITEMS below) and the ones that do
 //      not fit are left out; turning an item off gives its room to the next ones.
 //      Before 5H, 7D, cache or context is left out, the row goes TIGHT: no % signs, no
@@ -164,7 +164,9 @@ export const compactParts = (v: View, st: Settings): Part[] => {
   if (v.ctx && show.ctx) {
     // Context is what is USED, so its health is read from what is left of the window.
     const col = health(100 - v.ctx.percent)
-    parts.push({ key: 'ctx', item: 'ctx', row: 1, prio: 5, forms: [[['CTX ', MUTED, true], [`${v.ctx.percent}%`, col, true]]],
+    // "CTX 36% (400K)": the window it is measured against, the auto-compact one when set.
+    const core: Seg[] = [['CTX ', MUTED, true], [`${v.ctx.percent}%`, col, true]]
+    parts.push({ key: 'ctx', item: 'ctx', row: 1, prio: 5, forms: [[...core, [` (${tok(v.ctx.window)})`, MUTED]], core],
       tight: [['CTX ', MUTED, true], [String(v.ctx.percent), col, true]], letter: [['C ', MUTED, true], [String(v.ctx.percent), col, true]] })
   }
   const s = v.session
@@ -351,7 +353,7 @@ export const snapshotLines = (v: View, columns: number, tz: number, now: number)
     const g = v.growth
     line('ctx', 'CONTEXT', [
       { key: 'u', prio: 1, forms: [[[d.on, col], [d.off, EMPTY], [` ${v.ctx.percent}%`, col, true], [' used', MUTED]], [[`${v.ctx.percent}%`, col, true], [' used', MUTED]]] },
-      { key: 'l', prio: 2, forms: [[[tok(v.ctx.left), TEXT, true], [' remaining', MUTED]], [[tok(v.ctx.left), TEXT, true], [' left', MUTED]]] },
+      { key: 'l', prio: 2, forms: [[[tok(v.ctx.left), TEXT, true], [' remaining', MUTED], [` of ${tok(v.ctx.window)}${v.ctx.isLimit ? ' (auto-compact)' : ''}`, MUTED]], [[tok(v.ctx.left), TEXT, true], [' remaining', MUTED]], [[tok(v.ctx.left), TEXT, true], [' left', MUTED]]] },
       g && g.l10.turns >= 2 ? { key: 'g', prio: 3, forms: [[[`${signed(g.avg)}/turn`, TEXT], [g.pace ? ` (${g.pace})` : '', MUTED]], [[`${signed(g.avg)}/turn`, TEXT]]] } : null,
       v.ctx.isNearLimit ? { key: 'w', prio: 1, forms: [[['near limit', WARM, true]]] } : null,
     ].filter(Boolean) as Part[])

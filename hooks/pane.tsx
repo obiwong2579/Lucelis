@@ -49,7 +49,7 @@ type Act = {
 /** Shown by the "? Terms" toggle: what the figures mean and how sure they are. */
 export const HELP = [
   'Activity tokens = uncached input + cache writes + output. The headline figure for shares, trends and the heatmap. Cache reads are not in it.',
-  'On the bar: "5H 14%" and "7D 7%" are the quota LEFT, "CTX 24%" is the context USED; all three are green with 70% or more left; 5H and 7D turn red at or under the low level in Settings (30% by default), CTX under 30% left, and are yellow between; figures in K / M are tokens; "◷" is time since the session started; "7d" is all projects over the last 7 days.',
+  'On the bar: "5H 14%" and "7D 7%" are the quota LEFT, "CTX 24% (400K)" is the context USED, out of the auto-compact window in brackets; all three are green with 70% or more left; 5H and 7D turn red at or under the low level in Settings (30% by default), CTX under 30% left, and are yellow between; figures in K / M are tokens; "◷" is time since the session started; "7d" is all projects over the last 7 days.',
   'Session activity ("Session" on the bar) = the activity tokens of the current session so far.',
   'Project today ("Today" on the bar) = the activity tokens of the current project since local midnight. It is not your account-wide usage.',
   'Output tokens = tokens Claude generated. "468K output" on a session is the total for the whole session so far, not the size of the last reply.',
